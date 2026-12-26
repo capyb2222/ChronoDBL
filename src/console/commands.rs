@@ -1,12 +1,12 @@
-use crate::app::App;
+use crate::app::{App, State};
 use crate::console::style::{
     BAD, Cell, FAINT, GOOD, NAME, TITLE, number, paint, plural, rank, table,
 };
 use crate::data::cat;
-use crate::data::master::{Character, Gear, Master};
+use crate::data::master::{Character, Gear, Master, Supporter};
 use crate::data::player::{MAX_SHARD, MAX_ZENKAI, Player};
 use crate::data::text::fold;
-use crate::rules::{equips, gacha, growth};
+use crate::rules::{equips, gacha, growth, supports};
 use anstyle::Style;
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -17,6 +17,8 @@ const MOST_TICKETS: i64 = 9999;
 const MOST_SPEED: u32 = 100;
 const SHOWN: usize = 20;
 const RELOAD: &str = "Type restart to reload the game and see it.";
+const REMOTE_RELOAD: &str = "They see it after restarting their game.";
+const ANYWHERE: [&str; 5] = ["speed", "restart", "disconnect", "help", "stop"];
 
 pub enum Reply {
     Text(String),
@@ -62,7 +64,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "find",
         args: "<name>",
-        about: "search characters and equipment",
+        about: "search characters, supporters and equipment",
         aliases: &["search"],
         run: find,
     },
@@ -88,6 +90,13 @@ pub const COMMANDS: &[Command] = &[
         run: |app, args| max(app, args, true),
     },
     Command {
+        name: "supporter",
+        args: "<name>|owned|all",
+        about: "get supporters at level 99 with every illustration",
+        aliases: &["supporters", "support"],
+        run: supporter,
+    },
+    Command {
         name: "level",
         args: "<1-5000>",
         about: "set the level of every character you own",
@@ -98,8 +107,15 @@ pub const COMMANDS: &[Command] = &[
         name: "me",
         args: "",
         about: "show what you have",
-        aliases: &["status", "players"],
+        aliases: &["status"],
         run: me,
+    },
+    Command {
+        name: "player",
+        args: "[name]",
+        about: "list the players, or pick the one your commands change",
+        aliases: &["players"],
+        run: player,
     },
     Command {
         name: "delete",
@@ -156,16 +172,25 @@ pub fn run(app: &App, line: &str) -> Outcome {
         .iter()
         .find(|c| c.name == word || c.aliases.contains(&word.as_str()))
         .ok_or_else(|| format!("There is no command called {word}. Type help to see them all."))?;
+    if let Some(host) = app.config.friends.join
+        && !ANYWHERE.contains(&command.name)
+    {
+        return Err(format!(
+            "You play on the server at {host}, so {} has to be typed there.",
+            command.name
+        ));
+    }
     tracing::info!("console: {line}");
     (command.run)(app, args.trim())
 }
 
 pub fn summary(p: &Player) -> String {
     format!(
-        "{} CC, {} Zeny, {}, {}",
+        "{} CC, {} Zeny, {}, {}, {}",
         number(p.count(cat::STONE, 0)),
         number(p.zeny),
         plural(p.units.len(), "character"),
+        plural(p.supports.len(), "supporter"),
         plural(p.equips.len(), "equip"),
     )
 }
@@ -187,6 +212,12 @@ fn help() -> String {
 fn delete(app: &App, args: &str) -> Outcome {
     let state = app.lock();
     let p = state.current().ok_or_else(no_player)?;
+    if p.remote {
+        return Err(format!(
+            "{} plays from another computer, so only your own account can be deleted.",
+            p.name
+        ));
+    }
     if args.eq_ignore_ascii_case("yes") {
         return Ok(Reply::Delete);
     }
@@ -241,7 +272,8 @@ fn edit(app: &App, change: impl FnOnce(&mut Player) -> Result<String, String>) -
         .save(&p)
         .map_err(|e| format!("Could not save: {e:#}"))?;
     if state.is_online(&p) {
-        text = format!("{text}\n{}", paint(FAINT, RELOAD));
+        let tip = if p.remote { REMOTE_RELOAD } else { RELOAD };
+        text = format!("{text}\n{}", paint(FAINT, tip));
     }
     state.players.insert(p.guid.clone(), p);
     Ok(Reply::Text(text))
@@ -397,6 +429,18 @@ fn gear(p: Option<&Player>, g: &Gear) -> Vec<Cell> {
     vec![(NAME, g.label()), (FAINT, state)]
 }
 
+fn helper(master: &Master, p: Option<&Player>, s: &Supporter) -> Vec<Cell> {
+    let state = match p.map_or(0, |p| supports::level(p, master, s.id)) {
+        0 => "not owned".into(),
+        level => format!("level {level}"),
+    };
+    vec![
+        (Style::new(), s.card.clone()),
+        (NAME, s.name.clone()),
+        (FAINT, state),
+    ]
+}
+
 fn listed(title: &str, mut rows: Vec<Vec<Cell>>) -> Option<String> {
     let total = rows.len();
     if total == 0 {
@@ -430,9 +474,15 @@ fn find(app: &App, query: &str) -> Outcome {
         row
     };
     let characters = master.find(query).iter().rev().map(known).collect();
+    let supporters = master
+        .find_supporters(query, OffsetDateTime::now_utc())
+        .into_iter()
+        .map(|s| helper(&master, p, s))
+        .collect();
     let equipment = master.find_gear(query).iter().map(|g| gear(p, g)).collect();
     let parts: Vec<_> = [
         listed("Characters", characters),
+        listed("Supporters", supporters),
         listed("Equipment", equipment),
     ]
     .into_iter()
@@ -548,6 +598,40 @@ fn max(app: &App, who: &str, zenkai: bool) -> Outcome {
     })
 }
 
+fn supporter(app: &App, who: &str) -> Outcome {
+    if who.is_empty() {
+        return Err(usage("supporter"));
+    }
+    let master = &*data(app)?;
+    let now = OffsetDateTime::now_utc();
+    let word = who.to_lowercase();
+    if word != "owned" && word != "all" {
+        let found = master.find_supporters(who, now);
+        let [one] = found.as_slice() else {
+            let rows = found.iter().map(|s| helper(master, None, s)).collect();
+            return Err(listed("Which one? Type its card number:", rows)
+                .unwrap_or_else(|| format!("No supporter is called {who}.")));
+        };
+        return edit(app, |p| {
+            supports::max(p, master, one.id);
+            let level = supports::level(p, master, one.id);
+            Ok(format!("{}: level {level}", paint(NAME, &one.name)))
+        });
+    }
+    edit(app, |p| {
+        let ids: Vec<i32> = match word.as_str() {
+            "owned" => p.supports.keys().copied().collect(),
+            _ => master.usable_supporters(now).map(|s| s.id).collect(),
+        };
+        ids.iter().for_each(|id| supports::max(p, master, *id));
+        Ok(format!(
+            "{} {}",
+            paint(GOOD, "Maxed"),
+            plural(ids.len(), "supporter")
+        ))
+    })
+}
+
 fn level(app: &App, args: &str) -> Outcome {
     let level = amount(args)
         .and_then(|n| usize::try_from(n).ok())
@@ -564,19 +648,53 @@ fn level(app: &App, args: &str) -> Outcome {
     })
 }
 
+fn place(state: &State, p: &Player) -> Cell {
+    match state.is_online(p) {
+        true => (GOOD, "in game".into()),
+        false => (FAINT, "offline".into()),
+    }
+}
+
 fn me(app: &App, _: &str) -> Outcome {
     let state = app.lock();
     let p = state.current().ok_or_else(no_player)?;
-    let place = if state.is_online(p) {
-        paint(GOOD, "in game")
-    } else {
-        paint(FAINT, "offline")
-    };
+    let (style, place) = place(&state, p);
     Ok(Reply::Text(format!(
-        "{} ({}) {place}\n{}",
+        "{} ({}) {}\n{}",
         paint(NAME, &p.name),
-        p.player_id,
+        p.friend_code(),
+        paint(style, place),
         summary(p)
+    )))
+}
+
+fn player(app: &App, who: &str) -> Outcome {
+    let mut state = app.lock();
+    let current = state.current().ok_or_else(no_player)?.uid;
+    let mut players: Vec<&Player> = state.players.values().collect();
+    players.sort_by_key(|p| p.uid);
+    if who.is_empty() {
+        let row = |p: &&Player| {
+            let mark = if p.uid == current { "chosen" } else { "" };
+            let cells = [(NAME, p.name.clone()), (Style::new(), p.friend_code())];
+            let rest = [place(&state, p), (TITLE, mark.into())];
+            cells.into_iter().chain(rest).collect()
+        };
+        let rows: Vec<Vec<Cell>> = players.iter().map(row).collect();
+        return Ok(Reply::Text(table(&rows).join("\n")));
+    }
+    players.retain(|p| p.friend_code() == who || fold(&p.name) == fold(who));
+    let [one] = players.as_slice() else {
+        return Err(match players.len() {
+            0 => format!("No player is called {who}. Type player to see them all."),
+            _ => format!("Several players are called {who}. Use the number next to the name."),
+        });
+    };
+    let (guid, name) = (one.guid.clone(), one.name.clone());
+    state.choose(&guid);
+    Ok(Reply::Text(format!(
+        "Your commands now change {}",
+        paint(NAME, name)
     )))
 }
 
@@ -615,8 +733,8 @@ mod tests {
             let game = Self::empty();
             let p = Player::sample();
             let mut state = game.app.lock();
-            state.join(&p.guid);
-            state.leave(&p.guid);
+            let line = state.sit(&p.guid);
+            state.leave(&line);
             state.players.insert(p.guid.clone(), p);
             drop(state);
             game
@@ -726,10 +844,61 @@ mod tests {
     }
 
     #[test]
+    fn commands_change_the_chosen_player() {
+        let g = Game::new();
+        let friend = Player {
+            guid: "f".into(),
+            uid: 2,
+            name: "Player 2".into(),
+            remote: true,
+            ..Player::sample()
+        };
+        g.app.lock().players.insert("f".into(), friend);
+        assert_eq!(g.say("player").unwrap().lines().count(), 2);
+        assert!(g.say("player nobody").is_err());
+        assert!(g.say("player player 2").unwrap().contains("Player 2"));
+        g.say("cc set 7").unwrap();
+        assert!(g.say("delete yes").is_err());
+        g.say("player 00000001").unwrap();
+        assert_ne!(g.count(cat::STONE, 0), 7);
+        assert_eq!(g.app.lock().players["f"].count(cat::STONE, 0), 7);
+    }
+
+    #[test]
+    fn a_joined_server_keeps_its_own_accounts() {
+        let mut g = Game::new();
+        g.app.config.friends.join = Some(std::net::Ipv4Addr::LOCALHOST);
+        assert!(g.say("cc add 5").unwrap_err().contains("127.0.0.1"));
+        assert!(matches!(run(&g.app, "restart"), Ok(Reply::Restart)));
+        assert!(matches!(run(&g.app, "disconnect"), Ok(Reply::Disconnect)));
+    }
+
+    #[test]
+    fn supporters_are_found_and_maxed_by_name() {
+        let g = Game::new();
+        assert!(g.say("supporter bul").unwrap_err().contains("Which one?"));
+        assert!(g.say("supporter nobody").is_err());
+        assert!(g.say("supporter").is_err());
+        assert_eq!(g.say("supporter babidi").unwrap(), "Babidi: level 99");
+        assert!(g.say("find babidi").unwrap().contains("level 99"));
+        g.say("supporters all").unwrap();
+        let state = g.app.lock();
+        let p = state.current().unwrap();
+        let master = g.app.master();
+        let all = master.usable_supporters(OffsetDateTime::now_utc());
+        assert!(all.count() >= 20);
+        assert!(
+            p.supports
+                .keys()
+                .all(|id| supports::level(p, &master, *id) == 99)
+        );
+    }
+
+    #[test]
     fn the_reload_tip_only_shows_while_playing() {
         let g = Game::new();
         assert!(!g.say("tickets add 5").unwrap().contains("restart"));
-        g.app.lock().join("t");
+        g.app.lock().sit("t");
         assert!(g.say("tickets add 5").unwrap().contains("restart"));
     }
 
@@ -786,6 +955,7 @@ mod tests {
             "tickets",
             "equipment all",
             "max all",
+            "supporter all",
             "level 5000",
         ] {
             assert!(g.say(line).unwrap_err().contains("not here yet"), "{line}");

@@ -5,9 +5,9 @@ use crate::data::cat;
 use crate::data::master::Master;
 use crate::data::player::Player;
 use crate::net::paging::{PAGE, cached, paged, split};
-use crate::net::{account, banners};
+use crate::net::{account, banners, online};
 use crate::proto::{Message, Ty, b64, gzip, pb_encode};
-use crate::rules::{self, equips, growth, party, plans};
+use crate::rules::{self, equips, growth, party, plans, supports};
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
@@ -17,6 +17,7 @@ pub enum Reply {
     Ok(Value),
     Fail(i16),
     Default,
+    Later,
 }
 
 pub type Cache = HashMap<String, Vec<u8>>;
@@ -41,9 +42,9 @@ pub fn handle(c: &mut Ctx, name: &str, req: &Value) -> Result<Reply> {
         "CheckAliveRequest" => Reply::Default,
         "HelloRequest" => Reply::Ok(json!({"uid": c.player.uid})),
         "CreateUserRequest" | "LoginUserRequest" => Reply::Default,
-        "GetUserCodeRequest" => {
-            Reply::Ok(json!({"playerId": c.player.player_id, "friendCode": c.player.player_id}))
-        }
+        "GetUserCodeRequest" => Reply::Ok(
+            json!({"playerId": c.player.friend_code(), "friendCode": c.player.friend_code()}),
+        ),
         "GetVersionRequest" => Reply::Ok(json!({
             "masterCdnVersion": c.client.master_version,
             "assetVersion": c.client.asset_version,
@@ -58,6 +59,9 @@ pub fn handle(c: &mut Ctx, name: &str, req: &Value) -> Result<Reply> {
         "GetUserItemAndPointProtoRequest" => paged("items", &account::points(c.player)?, req),
         "CheckNewDayRequest" => account::check_new_day(c),
         "GetHomeInfoRequest" => account::home(c.player),
+        "GetNotificationStatusRequest" => {
+            Reply::Ok(json!({"notificationStatus": account::notices(c.player)}))
+        }
         "GetStampStatusRequest" => {
             Reply::Ok(json!({"missionPlanStatusList": plans::statuses(c.player)}))
         }
@@ -108,7 +112,17 @@ pub fn handle(c: &mut Ctx, name: &str, req: &Value) -> Result<Reply> {
             let v = json!({"histories": c.player.history});
             split(c, "gashaItemHistory", gzip(v.to_string().as_bytes()))
         }
+        "UpdateUserNameRequest" => online::rename(c.player, req),
+        "RatingTopInfoProtoRequest" => online::top(c)?,
+        "GetRatingRewardProtoRequest" => online::rewards(c, req)?,
+        "GetFriendBattleInfoRequest" => online::record(),
+        "GetOnlineBattleStatusRequest" | "GetOnlineBattleHistoryProtoRequest" => {
+            Reply::Ok(json!({}))
+        }
+        "PlayFriendBattleRequest" => online::start(req),
+        "GetResultFriendBattleRequest" => online::result(),
         "GetPersonalMessageRequest" => Reply::Ok(json!({"messageId": -1})),
+        "SetCheckResourceVersionFlgRequest" => Reply::Ok(json!({})),
         "UpdateFavoriteCharacterRequest" => {
             c.player.favorite = req["characterId"]
                 .as_i64()
@@ -138,6 +152,9 @@ pub fn handle(c: &mut Ctx, name: &str, req: &Value) -> Result<Reply> {
             let id = req["partyId"].as_i64().unwrap_or(-1);
             reply(party::select(c.player, id))
         }
+        "UpdateSupportDeckInfoRequest" => reply(supports::save_deck(c.player, &req["deckInfo"])),
+        "UpdateFavoriteSupportRequest" => reply(supports::set_favorite(c.player, req)),
+        "UpdateSupportVisualRequest" => reply(supports::set_visual(c.player, c.master, req)),
         "GetUserEquipmentByIdRequest" => Reply::Ok(equips::by_id(c.player, req)),
         "SetEquipmentLockFlagRequest" => reply(equips::lock(c.player, req)),
         "SellEquipmentRequest" => reply(equips::sell(c.player, c.master, req)),

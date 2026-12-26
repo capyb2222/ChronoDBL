@@ -4,7 +4,7 @@ mod schema;
 
 pub use message::{decode_request, encode_response};
 pub use pb::{gzip, pb_encode};
-pub use schema::{Kind, Message, Ty, by_cmd};
+pub use schema::{Kind, Message, Ty, by_cmd, message};
 
 use base64::Engine;
 use serde_json::Value;

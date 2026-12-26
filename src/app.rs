@@ -3,7 +3,8 @@ use crate::data::master::Master;
 use crate::data::player::Player;
 use crate::data::store::Store;
 use crate::emulator::{Emulator, Link};
-use crate::net::handlers::Cache;
+use crate::net::lobby::{Line, Lobby, Seat};
+use crate::net::relay::Relay;
 use anyhow::{Context, Result, bail};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
@@ -16,6 +17,7 @@ pub enum Event {
     Moved(String),
     Joined(String),
     Left(String),
+    Matched(String, String),
     Summoned {
         banner: String,
         drops: usize,
@@ -37,21 +39,24 @@ pub struct State {
     pub players: HashMap<String, Player>,
     pub tokens: HashMap<String, String>,
     pub store: Store,
-    pub cache: Cache,
+    pub lobby: Lobby,
     current: Option<String>,
-    online: Vec<String>,
 }
 
 impl State {
-    pub fn join(&mut self, guid: &str) {
-        self.current = Some(guid.into());
-        self.online.push(guid.into());
+    pub fn join(&mut self, seat: Seat, at_home: bool) {
+        if at_home {
+            self.current = Some(seat.guid.clone());
+        }
+        self.lobby.join(seat);
     }
 
-    pub fn leave(&mut self, guid: &str) {
-        if let Some(i) = self.online.iter().position(|g| g == guid) {
-            self.online.remove(i);
-        }
+    pub fn leave(&mut self, line: &Line) -> Option<String> {
+        self.lobby.leave(line)
+    }
+
+    pub fn choose(&mut self, guid: &str) {
+        self.current = Some(guid.into());
     }
 
     pub fn name(&self, guid: &str) -> String {
@@ -68,7 +73,7 @@ impl State {
         if self.players.contains_key(guid) {
             return Ok(None);
         }
-        let Some(old) = self.current().filter(|p| !self.is_online(p)) else {
+        let Some(old) = self.current().filter(|p| !p.remote && !self.is_online(p)) else {
             return Ok(None);
         };
         let (old, mut player) = (old.guid.clone(), old.clone());
@@ -85,6 +90,7 @@ impl State {
     pub fn start_over(&mut self, new: &NewPlayer) -> Result<()> {
         let old = self.current().context("there is no player yet")?;
         let mut player = Player::create(&old.guid, old.uid, new);
+        player.remote = old.remote;
         for (category, version) in &old.versions {
             let fresh = player.versions.entry(*category).or_insert(0);
             *fresh = (*fresh).max(version + 1);
@@ -95,12 +101,17 @@ impl State {
             .extend(consent.map(|(k, v)| (k.clone(), v.clone())));
         self.store.retire(&player.guid)?;
         self.store.save(&player)?;
+        for other in self.players.values_mut() {
+            if other.friends.remove(&player.uid) | other.friend_requests.remove(&player.uid) {
+                self.store.save(other)?;
+            }
+        }
         self.players.insert(player.guid.clone(), player);
         Ok(())
     }
 
     pub fn is_online(&self, p: &Player) -> bool {
-        self.online.contains(&p.guid)
+        self.lobby.is_online(&p.guid)
     }
 }
 
@@ -108,6 +119,7 @@ pub struct App {
     pub config: Config,
     pub emulator: Option<Emulator>,
     pub events: UnboundedSender<Event>,
+    pub relay: Arc<Relay>,
     master: RwLock<Arc<Master>>,
     state: Mutex<State>,
 }
@@ -127,16 +139,16 @@ impl App {
         let players = store.load_all()?;
         Ok(Self {
             emulator,
+            relay: Arc::new(Relay::new(&config)),
             config,
             master: RwLock::new(Arc::new(master.unwrap_or_default())),
             events,
             state: Mutex::new(State {
-                current: players.last().map(|p| p.guid.clone()),
+                current: players.iter().rfind(|p| !p.remote).map(|p| p.guid.clone()),
                 players: players.into_iter().map(|p| (p.guid.clone(), p)).collect(),
                 tokens: HashMap::new(),
                 store,
-                cache: HashMap::new(),
-                online: Vec::new(),
+                lobby: Lobby::default(),
             }),
         })
     }
@@ -158,6 +170,21 @@ impl App {
 
     pub fn say(&self, event: Event) {
         let _ = self.events.send(event);
+    }
+}
+
+#[cfg(test)]
+impl State {
+    pub fn sit(&mut self, guid: &str) -> Line {
+        let (line, _) = tokio::sync::mpsc::unbounded_channel();
+        let seat = Seat {
+            guid: guid.into(),
+            uid: self.players.get(guid).map_or(0, |p| p.uid),
+            line: line.clone(),
+            server: std::net::Ipv4Addr::LOCALHOST,
+        };
+        self.join(seat, true);
+        line
     }
 }
 
@@ -187,7 +214,15 @@ mod tests {
         let guid = old.guid.clone();
         state.store.save(&old).unwrap();
         state.players.insert(guid.clone(), old.clone());
-        state.join(&guid);
+        let friend = Player {
+            guid: "friend".into(),
+            uid: old.uid + 1,
+            friends: [old.uid].into(),
+            friend_requests: [old.uid].into(),
+            ..Player::sample()
+        };
+        state.players.insert("friend".into(), friend);
+        state.sit(&guid);
         state.start_over(&app.config.new_player).unwrap();
 
         let new = state.current().unwrap();
@@ -196,7 +231,9 @@ mod tests {
         assert_eq!(new.units.len(), 1);
         assert!(new.kvs.keys().eq(["gdpr_last_ver"]));
         assert!(old.versions.iter().all(|(c, v)| new.versions[c] > *v));
-        assert_eq!(state.store.load_all().unwrap().len(), 1);
+        let friend = &state.players["friend"];
+        assert!(friend.friends.is_empty() && friend.friend_requests.is_empty());
+        assert_eq!(state.store.load_all().unwrap().len(), 2);
         let files = std::fs::read_dir(&saves).unwrap().flatten();
         let backup: Vec<PathBuf> = files
             .map(|f| f.path())
@@ -224,15 +261,37 @@ mod tests {
 
         let app = App::new(config, unbounded_channel().0).unwrap();
         let mut state = app.lock();
-        state.join("old");
+        let line = state.sit("old");
         assert!(state.adopt("new").unwrap().is_none());
-        state.leave("old");
+        state.leave(&line);
         assert!(state.adopt("old").unwrap().is_none());
         assert_eq!(state.adopt("new").unwrap(), Some(old.name.clone()));
         assert_eq!(state.current().unwrap().guid, "new");
         let saved = state.store.load_all().unwrap();
         assert_eq!(saved.len(), 1);
         assert_eq!((saved[0].guid.as_str(), saved[0].zeny), ("new", 77));
+        std::fs::remove_dir_all(saves).unwrap();
+    }
+
+    #[test]
+    fn a_friend_never_becomes_the_owner() {
+        let mut config = Config::sample();
+        let saves = std::env::temp_dir().join(format!("legends-{:016x}", rand::random::<u64>()));
+        config.paths.players = saves.clone();
+        config.emulator.enabled = false;
+        let friend = Player {
+            guid: "friend".into(),
+            remote: true,
+            ..Player::sample()
+        };
+        std::fs::create_dir_all(&saves).unwrap();
+        Store::new(&saves).unwrap().save(&friend).unwrap();
+        let app = App::new(config, unbounded_channel().0).unwrap();
+        let mut state = app.lock();
+        assert!(state.current().is_none());
+        state.choose("friend");
+        assert!(state.adopt("new").unwrap().is_none());
+        assert_eq!(state.players.len(), 1);
         std::fs::remove_dir_all(saves).unwrap();
     }
 

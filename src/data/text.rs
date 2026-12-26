@@ -19,6 +19,10 @@ pub struct Texts {
     pub banners: Table,
     #[serde(rename = "ITEM-GASTICKET-NAME")]
     pub tickets: Table,
+    #[serde(rename = "SUPPORT-NAME")]
+    pub supporters: Table,
+    #[serde(rename = "SUPPORT-STATNAME")]
+    pub support_forms: Table,
 }
 
 impl Texts {
@@ -32,6 +36,8 @@ impl Texts {
             equips: table("ITEM-EQUIPMENT-NAME")?,
             banners: table("GASHA-SERIES-NAME")?,
             tickets: table("ITEM-GASTICKET-NAME")?,
+            supporters: table("SUPPORT-NAME")?,
+            support_forms: table("SUPPORT-STATNAME")?,
         })
     }
 

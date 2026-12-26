@@ -2,7 +2,7 @@ use crate::clock::{DAY_MS, now_ms};
 use crate::data::cat;
 use crate::data::master::{Entry, Master, Pack, Series};
 use crate::data::player::{Player, item_ins};
-use crate::rules::{NOT_ENOUGH, REFUSED};
+use crate::rules::{NOT_ENOUGH, REFUSED, supports};
 use rand::Rng;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -219,6 +219,11 @@ fn give(
     id: i32,
     n: i32,
 ) -> Value {
+    if kind == cat::SUPPORT_SHARD
+        && let Some(reward) = supports::grant(player, master, id, n as i64)
+    {
+        return reward;
+    }
     let rate = master.medal_rates.get(&(kind, id)).copied().unwrap_or(0);
     player.grant_capped(kind, id, n as i64, series.medal, rate)
 }

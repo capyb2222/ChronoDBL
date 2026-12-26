@@ -5,6 +5,11 @@ game_port = 34211
 public_address = "10.0.2.2"
 single_player = true
 
+[friends]
+join = ""
+address = ""
+relay_ports = [34212, 34231]
+
 [paths]
 master = "data/master"
 players = "data/players"
@@ -56,6 +61,9 @@ character = "d8a81d781e417134d7117fd8ae03e5c1"
 common = "1dd70f600d10246599f9c102e988d52c"
 gasha = "9f806601b2be6bd5c786e2912c154526"
 item = "318218e330b10e34cbdacf2e2ef1991c"
+rating = "2ba6f058e6d56f49dfb9ede9e0441931"
+setting = "662b3047f9de17b3f3dd21cc43f8c03b"
+support = "7676f58cf0c9bb5c3e838406f5cde867"
 
 [emulator.speed]
 key = "Ctrl+L"

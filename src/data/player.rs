@@ -5,8 +5,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-const CONVERTED: i16 = 11008;
+pub const CONVERTED: i16 = 11008;
+pub const SUPPORT_SLOTS: usize = 6;
+pub const NO_SUPPORT: i32 = -1;
 const PARTIES: i32 = 7;
+const FRIEND_CODE: usize = 8;
 const STARTER_SHARDS: i64 = 100;
 const STARTER_ITEMS: [(i16, i32, i64); 7] = [
     (cat::SOUL, 10040, 3),
@@ -22,6 +25,10 @@ pub const MAX_ZENKAI: i64 = 7000;
 
 fn no_theme() -> i32 {
     -1
+}
+
+fn no_supports() -> Vec<i32> {
+    vec![NO_SUPPORT; SUPPORT_SLOTS]
 }
 
 pub fn default_kv(key: &str) -> Option<String> {
@@ -42,6 +49,12 @@ pub struct Unit {
     pub created: i64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Support {
+    pub visual: i32,
+    pub created: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Equip {
     pub id: i32,
@@ -57,13 +70,14 @@ pub struct Party {
     pub equips: Vec<Vec<i64>>,
     #[serde(default = "no_theme")]
     pub theme: i32,
+    #[serde(default = "no_supports")]
+    pub supports: Vec<i32>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Player {
     pub uid: i64,
     pub guid: String,
-    pub player_id: String,
     pub name: String,
     pub zeny: i64,
     pub free_stone: i64,
@@ -84,7 +98,19 @@ pub struct Player {
     pub equips: BTreeMap<i64, Equip>,
     #[serde(default)]
     pub plans: BTreeMap<i32, i64>,
+    #[serde(default)]
+    pub supports: BTreeMap<i32, Support>,
+    #[serde(default)]
+    pub favorite_support: Option<i32>,
+    #[serde(default)]
+    pub friends: BTreeSet<i64>,
+    #[serde(default)]
+    pub friend_requests: BTreeSet<i64>,
+    #[serde(default)]
+    pub remote: bool,
     pub last_day: i64,
+    #[serde(default)]
+    pub last_seen: i64,
     pub login_count: i32,
     pub versions: BTreeMap<i16, i32>,
     #[serde(skip)]
@@ -118,7 +144,6 @@ impl Player {
         let mut p = Player {
             uid,
             guid: guid.to_string(),
-            player_id: format!("{:09}", uid % 1_000_000_000),
             name: new.name.clone(),
             zeny: new.zeny,
             free_stone: new.chrono_crystals,
@@ -137,6 +162,7 @@ impl Player {
                 members: vec![starter, -1, -1, -1, -1, -1],
                 equips: vec![vec![-1; 3]; 6],
                 theme: no_theme(),
+                supports: no_supports(),
             });
         }
         for c in cat::VERSIONED {
@@ -150,6 +176,15 @@ impl Player {
         self.parties.truncate(PARTIES as usize);
         self.main_party = self.main_party.min(PARTIES - 1);
         self.pity.values_mut().for_each(|n| *n = (*n).max(0));
+    }
+
+    pub fn friend_code(&self) -> String {
+        let digits = 10i64.pow(FRIEND_CODE as u32);
+        format!("{:0FRIEND_CODE$}", self.uid % digits)
+    }
+
+    pub fn old_friend_code(&self) -> String {
+        self.uid.to_string().chars().take(FRIEND_CODE).collect()
     }
 
     pub fn created(&self) -> i64 {

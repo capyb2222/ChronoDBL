@@ -3,7 +3,9 @@
 - [x] Gacha
 - [x] Commands
 - [x] Character building
-- [ ] Friend battle
+- [x] Friend battle
+- [x] Friends
+- [x] Supporters
 
 ## Missing
 
@@ -11,8 +13,8 @@
 - [ ] Box, roulette and daily free gashas (series 3004000, 2003000, 4000100)
 - [ ] Equipment upgrades, slot rerolls and awakening. Locking and selling have server code but
       were not tried in the game
-- [ ] Friend battles: invites and peer info on the server, a second patched client to test with
-- [ ] Support cards
+- [ ] Friend battle was only tried in the game against a simulated friend, a full match between two
+      real players is still to do
 - [ ] A way to open Training in the game. The server handles the call, but the client only opens
       the screen from story and battle pages
 - [ ] Missions, ranking, premium pass and dispatch answer with empty defaults

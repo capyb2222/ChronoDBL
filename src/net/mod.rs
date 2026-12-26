@@ -1,6 +1,11 @@
 mod account;
 mod banners;
+mod friends;
 pub mod handlers;
+pub mod lobby;
+mod online;
 mod paging;
+pub mod relay;
 pub mod server;
+mod stun;
 pub mod tls;

@@ -1,10 +1,11 @@
 use crate::clock::{DAY_MS, now_ms};
 use crate::data::cat;
-use crate::data::player::Player;
+use crate::data::master::Master;
+use crate::data::player::{NO_SUPPORT, Player};
 use crate::net::handlers::{Ctx, Reply};
 use crate::net::paging::paged;
 use crate::proto::{gzip, pb_encode};
-use crate::rules::{equips, gacha, plans};
+use crate::rules::{equips, gacha, plans, supports};
 use anyhow::Result;
 use serde_json::{Map, Value, json};
 
@@ -72,7 +73,14 @@ fn party(p: &Player) -> Value {
                     json!({"characterId": id, "partyMemberId": i + 1, "equipmentInsIds": eq})
                 })
                 .collect();
-            json!({"partyId": t.id, "partyName": t.name, "partyCharacters": members, "themeTagElementId": t.theme})
+            let supports: Vec<Value> = t
+                .supports
+                .iter()
+                .enumerate()
+                .map(|(i, id)| json!({"supportId": id, "deckMemberId": i + 1}))
+                .collect();
+            json!({"partyId": t.id, "partyName": t.name, "partyCharacters": members,
+                   "themeTagElementId": t.theme, "deckSupports": supports})
         })
         .collect();
     json!({"mainPartyId": p.main_party, "partyInfos": infos})
@@ -109,16 +117,21 @@ fn categories(req: &Value) -> impl Iterator<Item = i16> {
     list.filter_map(|c| i16::try_from(c.as_i64()?).ok())
 }
 
-fn snapshot(p: &Player, req: &Value) -> Result<Vec<u8>> {
+fn snapshot(p: &Player, master: &Master, req: &Value) -> Result<Vec<u8>> {
     let mut out = Map::new();
     for category in categories(req) {
         let (field, value) = match category {
             cat::EQUIPMENT => ("userEquipments", equips::list(p)),
             cat::CREATE_UNIT => ("userCharacter", units(p)),
+            cat::CREATE_SUPPORT => ("userSupports", supports::list(p, master)),
             cat::KVS => ("kvsValues", values(p, &req["valueKeys"])),
             cat::PARTY => ("UserParty", party(p)),
             cat::AVATAR => ("avatar", avatar()),
             cat::FAVORITE => ("userFavoriteCharacterId", p.favorite.into()),
+            cat::FAVORITE_SUPPORT => (
+                "userFavoriteSupportId",
+                p.favorite_support.unwrap_or(NO_SUPPORT).into(),
+            ),
             _ => match COUNTED.iter().find(|(c, _)| *c == category) {
                 Some((_, field)) => (*field, counts(p, category)),
                 None => continue,
@@ -131,7 +144,8 @@ fn snapshot(p: &Player, req: &Value) -> Result<Vec<u8>> {
 
 pub fn items(c: &mut Ctx, req: &Value) -> Result<Reply> {
     if req["page"].as_i64().unwrap_or(1) <= 1 || !c.cache.contains_key(CACHED) {
-        c.cache.insert(CACHED.into(), snapshot(c.player, req)?);
+        c.cache
+            .insert(CACHED.into(), snapshot(c.player, c.master, req)?);
         for category in categories(req) {
             c.player.stale.remove(&category);
         }
@@ -171,12 +185,17 @@ pub fn check_new_day(c: &mut Ctx) -> Reply {
     }))
 }
 
+pub fn notices(p: &Player) -> Value {
+    json!({"friendCount": p.friend_requests.len()})
+}
+
 pub fn home(p: &mut Player) -> Reply {
     let plans = plans::statuses(p);
     Reply::Ok(json!({
         "missionPlanStatusList": plans,
-        "userStatus": {"playerId": p.player_id, "playerName": p.name, "sparkingPoint": 0, "zlv": 1},
+        "userStatus": {"playerId": p.friend_code(), "playerName": p.name, "sparkingPoint": 0, "zlv": 1},
         "staminaInfo": stamina(),
+        "notificationStatus": notices(p),
         "tournamentSetId": -1,
         "inSessionAnniversaryEventFlg": 0,
         "guildId": -1,

@@ -21,7 +21,7 @@ use std::fs::File;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, UdpSocket};
 use tokio::sync::mpsc::unbounded_channel;
 use tracing_subscriber::EnvFilter;
 
@@ -48,6 +48,39 @@ async fn bind(config: &Config, port: u16) -> Result<TcpListener> {
     }
 }
 
+async fn bind_udp(config: &Config, port: u16) -> Result<UdpSocket> {
+    let socket = UdpSocket::bind((config.server.bind, port)).await;
+    socket.with_context(|| format!("opening UDP port {port}"))
+}
+
+struct Doors {
+    login: TcpListener,
+    game: TcpListener,
+    main: UdpSocket,
+    second: UdpSocket,
+}
+
+impl Doors {
+    async fn open(config: &Config) -> Result<Self> {
+        Ok(Self {
+            login: bind(config, config.server.login_port).await?,
+            game: bind(config, config.server.game_port).await?,
+            main: bind_udp(config, config.server.game_port).await?,
+            second: bind_udp(config, config.server.login_port).await?,
+        })
+    }
+
+    fn serve(self, app: &Arc<App>) -> Result<()> {
+        let tls = tls::acceptor(&app.config.client.domain)?;
+        let login = server::serve(app.clone(), Role::Login, tls.clone(), self.login);
+        tokio::spawn(login);
+        tokio::spawn(server::serve(app.clone(), Role::Game, tls, self.game));
+        tokio::spawn(app.relay.clone().serve(self.main, true));
+        tokio::spawn(app.relay.clone().serve(self.second, false));
+        Ok(())
+    }
+}
+
 async fn run() -> Result<()> {
     let file = std::env::args_os()
         .nth(1)
@@ -55,15 +88,17 @@ async fn run() -> Result<()> {
         .transpose()?;
     std::env::set_current_dir(config::root())?;
     let config = Config::load(&file.unwrap_or_else(|| PathBuf::from(config::FILE)))?;
-    let login = bind(&config, config.server.login_port).await?;
-    let game = bind(&config, config.server.game_port).await?;
+    let doors = match config.friends.join {
+        None => Some(Doors::open(&config).await?),
+        Some(_) => None,
+    };
     open_log(&config.paths.log)?;
 
     let (events, inbox) = unbounded_channel();
     let app = Arc::new(App::new(config, events)?);
-    let tls = tls::acceptor(&app.config.client.domain)?;
-    tokio::spawn(server::serve(app.clone(), Role::Login, tls.clone(), login));
-    tokio::spawn(server::serve(app.clone(), Role::Game, tls, game));
+    if let Some(doors) = doors {
+        doors.serve(&app)?;
+    }
     tokio::spawn(emulator::watch(app.clone()));
     tokio::spawn(emulator::hold_speed(app.clone()));
     #[cfg(windows)]

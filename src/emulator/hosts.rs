@@ -12,7 +12,8 @@ pub struct Hosts {
 
 impl Hosts {
     pub fn new(config: &Config) -> Self {
-        let address = config.server.public_address;
+        let own = config.server.public_address;
+        let address = config.friends.join.unwrap_or(own);
         let hosts = config.hosts();
         let mut lines: Vec<String> = hosts.iter().map(|h| format!("{address} {h}")).collect();
         lines.sort();

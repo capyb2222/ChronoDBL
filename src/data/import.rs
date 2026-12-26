@@ -138,6 +138,8 @@ mod tests {
             "ITEM-EQUIPMENT-NAME",
             "GASHA-SERIES-NAME",
             "ITEM-GASTICKET-NAME",
+            "SUPPORT-NAME",
+            "SUPPORT-STATNAME",
         ]
         .iter()
         .flat_map(|name| asset(name, &[(1, name)]))

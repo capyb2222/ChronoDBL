@@ -220,10 +220,11 @@ pub async fn watch(app: Arc<App>) {
     let Some(emulator) = &app.emulator else {
         return;
     };
+    let joined = app.config.friends.join.is_some();
     let mut last = None;
     let mut supply = None;
     while let Some(link) = emulator.check().await {
-        if link.is_up() && !app.master().is_ready() {
+        if link.is_up() && !joined && !app.master().is_ready() {
             let now = Some(emulator.supply(&app).await);
             if supply != now {
                 supply = now;

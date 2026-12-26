@@ -9,7 +9,7 @@ use time::macros::format_description;
 use time::{OffsetDateTime, PrimitiveDateTime};
 
 pub const VERSION: &str = "version.txt";
-pub const TABLES: [&str; 16] = [
+pub const TABLES: [&str; 22] = [
     "arts_boost_cost_table",
     "character_property_master",
     "character_spec_master",
@@ -25,7 +25,13 @@ pub const TABLES: [&str; 16] = [
     "item_equipment",
     "item_gasha_ticket",
     "item_shard",
+    "item_support_shard",
     "item_training",
+    "common_setting",
+    "pvp3win_season",
+    "rating_battle_season",
+    "support_base_master",
+    "support_shard_master",
 ];
 const PITY_TAGS: [&str; 2] = ["Gas_txtobj_UL", "Gas_txtobj_LR"];
 const FEATURED: i16 = 2;
@@ -310,6 +316,82 @@ struct TicketRow {
     name_id: i32,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct Supporter {
+    #[serde(rename = "support_id_")]
+    pub id: i32,
+    #[serde(rename = "support_card_number_")]
+    pub card: String,
+    #[serde(rename = "support_asset_name_")]
+    asset: String,
+    #[serde(rename = "support_name_id_")]
+    name_id: i32,
+    #[serde(rename = "support_status_name_id_")]
+    form_id: i32,
+    #[serde(rename = "show_flag_")]
+    shown: i16,
+    #[serde(rename = "begin_date_")]
+    begin: String,
+    #[serde(skip)]
+    pub name: String,
+}
+
+impl Supporter {
+    fn usable(&self, now: OffsetDateTime) -> bool {
+        self.shown == 1 && parse_date(&self.begin).is_none_or(|begin| begin <= now)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SupportItem {
+    #[serde(rename = "item_id_")]
+    pub id: i32,
+    #[serde(rename = "support_id_")]
+    pub support: i32,
+    #[serde(rename = "visual_id_")]
+    pub visual: i32,
+    #[serde(rename = "num_limit_")]
+    pub limit: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SupportLevel {
+    #[serde(rename = "support_level_")]
+    pub level: i32,
+    #[serde(rename = "shard_num_")]
+    pub copies: i64,
+    #[serde(rename = "unlock_visual_")]
+    pub visuals: i32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct Setting {
+    #[serde(rename = "keyname_")]
+    key: String,
+    #[serde(rename = "value_")]
+    value: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct Season {
+    #[serde(rename = "season_id_")]
+    id: i32,
+    #[serde(rename = "begin_date_")]
+    begin: String,
+    #[serde(rename = "end_date_")]
+    end: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Seasons(Vec<Season>);
+
+impl Seasons {
+    pub fn current(&self, now: OffsetDateTime) -> i32 {
+        let open = self.0.iter().find(|s| within(&s.begin, &s.end, now));
+        open.or(self.0.last()).map_or(-1, |s| s.id)
+    }
+}
+
 pub type Cost = (i16, i32, i32);
 
 #[derive(Default)]
@@ -329,6 +411,12 @@ pub struct Master {
     pub bonuses: HashMap<i32, Vec<Bonus>>,
     pub characters: BTreeMap<i32, Character>,
     pub pity: BTreeMap<i32, Entry>,
+    pub supporters: BTreeMap<i32, Supporter>,
+    pub support_items: BTreeMap<i32, SupportItem>,
+    pub support_levels: Vec<SupportLevel>,
+    pub support_excess: (i32, i64),
+    pub ranked: Seasons,
+    pub three_wins: Seasons,
 }
 
 fn rows<T: DeserializeOwned>(dir: &Path, name: &str) -> Result<Vec<T>> {
@@ -411,6 +499,30 @@ impl Master {
             g.name = named(&texts.equips, g.name_id, g.id);
             m.gear.insert(g.id, g);
         }
+        for mut s in rows::<Supporter>(dir, "support_base_master")? {
+            let form = texts.support_forms.get(&s.form_id);
+            let name = texts.supporters.get(&s.name_id);
+            s.name = match (form, name) {
+                (Some(form), Some(name)) => text::clean(&format!("{form} {name}")),
+                (_, Some(name)) => text::clean(name),
+                _ => s.asset.clone(),
+            };
+            m.supporters.insert(s.id, s);
+        }
+        for i in rows::<SupportItem>(dir, "item_support_shard")? {
+            m.support_items.insert(i.id, i);
+        }
+        m.support_levels = rows(dir, "support_shard_master")?;
+        m.support_levels.sort_by_key(|l| l.copies);
+        for s in rows::<Setting>(dir, "common_setting")? {
+            match s.key.as_str() {
+                "exchange_support_item_id" => m.support_excess.0 = s.value.parse()?,
+                "exchange_support_num" => m.support_excess.1 = s.value.parse()?,
+                _ => {}
+            }
+        }
+        m.ranked = Seasons(rows(dir, "rating_battle_season")?);
+        m.three_wins = Seasons(rows(dir, "pvp3win_season")?);
         for t in rows::<AbilityTable>(dir, "equipment_ability_table")? {
             m.abilities.insert(t.id, t.rows);
         }
@@ -502,6 +614,39 @@ impl Master {
         self.usable_gear()
             .filter(|g| text::matches(&g.name, query))
             .collect()
+    }
+
+    pub fn usable_supporters(&self, now: OffsetDateTime) -> impl Iterator<Item = &Supporter> {
+        self.supporters.values().filter(move |s| s.usable(now))
+    }
+
+    pub fn find_supporters(&self, query: &str, now: OffsetDateTime) -> Vec<&Supporter> {
+        let exact = |s: &&Supporter| {
+            s.id.to_string() == query
+                || s.card.eq_ignore_ascii_case(query)
+                || text::fold(&s.name) == text::fold(query)
+        };
+        let one: Vec<_> = self.usable_supporters(now).filter(exact).collect();
+        if !one.is_empty() {
+            return one;
+        }
+        self.usable_supporters(now)
+            .filter(|s| text::matches(&format!("{} {}", s.name, s.card), query))
+            .collect()
+    }
+
+    pub fn support_item(&self, support: i32) -> Option<&SupportItem> {
+        let mut items = self.support_items.values();
+        items.find(|i| i.support == support && i.limit <= 0)
+    }
+
+    pub fn support_level(&self, copies: i64) -> Option<&SupportLevel> {
+        let reached = self.support_levels.partition_point(|l| l.copies <= copies);
+        self.support_levels.get(reached.checked_sub(1)?)
+    }
+
+    pub fn support_copies(&self) -> i64 {
+        self.support_levels.last().map_or(0, |l| l.copies)
     }
 
     pub fn zenkai(&self, id: i32) -> bool {

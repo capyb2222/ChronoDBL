@@ -68,6 +68,11 @@ pub fn pull(c: &mut Ctx, req: &Value) -> Result<gacha::Pull, i16> {
                 .iter()
                 .map(|r| {
                     let id = r["item"]["itemId"].as_i64().unwrap_or(0) as i32;
+                    if r["item"]["categoryId"] == cat::SUPPORT_SHARD {
+                        let item = c.master.support_items.get(&id);
+                        let who = item.and_then(|i| c.master.supporters.get(&i.support));
+                        return who.map_or(id.to_string(), |s| s.name.clone());
+                    }
                     let ch = c.master.characters.get(&id);
                     ch.map_or(id.to_string(), |m| format!("{} {}", m.rank(), m.name))
                 })

@@ -3,6 +3,7 @@ mod prompt;
 mod style;
 
 use crate::app::{App, Event, Supply};
+use crate::config::own_addresses;
 use crate::data::master::Master;
 use crate::emulator::Link;
 use crate::rules::gacha;
@@ -37,9 +38,35 @@ fn contents(m: &Master) -> String {
     )
 }
 
+fn friends(app: &App) -> Option<String> {
+    if app.config.server.bind.is_loopback() {
+        return None;
+    }
+    let addresses = match app.config.friends.address {
+        Some(address) => vec![address],
+        None => own_addresses(),
+    };
+    let list: Vec<String> = addresses.iter().map(|a| paint(NAME, a)).collect();
+    Some(match list.as_slice() {
+        [] => "can join with the address of this computer".into(),
+        [one] => format!("can join with {one}"),
+        _ => format!("can join with one of {}", list.join(", ")),
+    })
+}
+
+fn row(label: &str, text: String) -> String {
+    format!("  {}{text}", paint(FAINT, format!("{label:<11}")))
+}
+
+fn title() -> String {
+    format!(
+        "  {} {}",
+        paint(TITLE, "ChronoDBL"),
+        paint(FAINT, env!("CARGO_PKG_VERSION"))
+    )
+}
+
 fn banner(app: &App) -> String {
-    let row =
-        |label: &str, text: String| format!("  {}{text}", paint(FAINT, format!("{label:<11}")));
     let master = app.master();
     let state = app.lock();
     let player = state
@@ -52,18 +79,16 @@ fn banner(app: &App) -> String {
     } else {
         "none yet, it comes from the installed game".into()
     };
-    let mut rows = vec![
-        String::new(),
-        format!(
-            "  {} {}",
-            paint(TITLE, "ChronoDBL"),
-            paint(FAINT, env!("CARGO_PKG_VERSION"))
-        ),
-        String::new(),
-        row("Player", player),
-        row("Game data", data),
-        row("Log", app.config.paths.log.display().to_string()),
-    ];
+    let mut rows = vec![String::new(), title(), String::new()];
+    match app.config.friends.join {
+        Some(host) => rows.push(row(
+            "Server",
+            format!("your friend's, at {}", paint(NAME, host)),
+        )),
+        None => rows.extend([row("Player", player), row("Game data", data)]),
+    }
+    rows.extend(friends(app).map(|text| row("Friends", text)));
+    rows.push(row("Log", app.config.paths.log.display().to_string()));
     if app.config.emulator.enabled && app.emulator.is_none() {
         rows.push(row("Emulator", paint(BAD, NO_ADB)));
     }
@@ -91,6 +116,12 @@ fn render(app: &App, event: &Event) -> String {
         ),
         Event::Joined(name) => format!("{} {}", paint(NAME, name), paint(GOOD, "is in the game")),
         Event::Left(name) => format!("{} left the game", paint(NAME, name)),
+        Event::Matched(host, guest) => format!(
+            "{} {} against {}",
+            paint(TITLE, "Friend battle:"),
+            paint(NAME, host),
+            paint(NAME, guest)
+        ),
         Event::Summoned {
             banner,
             drops,

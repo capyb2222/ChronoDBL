@@ -3,7 +3,7 @@ use anyhow::{Context, Result};
 use serde::de::Error;
 use serde::{Deserialize, Deserializer};
 use std::collections::BTreeMap;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 
 pub const FILE: &str = "config.toml";
@@ -13,6 +13,8 @@ pub const DEFAULT: &str = include_str!("../config.toml");
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub server: Server,
+    #[serde(default)]
+    pub friends: Friends,
     pub paths: Paths,
     pub client: Client,
     pub new_player: NewPlayer,
@@ -27,6 +29,26 @@ pub struct Server {
     pub game_port: u16,
     pub public_address: Ipv4Addr,
     pub single_player: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Friends {
+    #[serde(deserialize_with = "address")]
+    pub join: Option<Ipv4Addr>,
+    #[serde(deserialize_with = "address")]
+    pub address: Option<Ipv4Addr>,
+    pub relay_ports: [u16; 2],
+}
+
+impl Default for Friends {
+    fn default() -> Self {
+        Self {
+            join: None,
+            address: None,
+            relay_ports: [34212, 34231],
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -116,6 +138,17 @@ fn bytes<'de, D: Deserializer<'de>>(input: D) -> Result<Vec<u8>, D::Error> {
     hex::decode(&text).ok_or_else(|| D::Error::custom(format!("{text} is not a list of hex bytes")))
 }
 
+fn address<'de, D: Deserializer<'de>>(input: D) -> Result<Option<Ipv4Addr>, D::Error> {
+    let text = String::deserialize(input)?;
+    match text.trim() {
+        "" => Ok(None),
+        ip => ip
+            .parse()
+            .map(Some)
+            .map_err(|_| D::Error::custom(format!("{ip} is not an address like 192.168.1.20"))),
+    }
+}
+
 impl Config {
     pub fn load(path: &Path) -> Result<Self> {
         if !path.exists() {
@@ -142,6 +175,16 @@ impl Config {
     }
 }
 
+pub fn own_addresses() -> Vec<Ipv4Addr> {
+    let name = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME"));
+    let found = (name.unwrap_or_default().as_str(), 0u16).to_socket_addrs();
+    let ips = found.into_iter().flatten().filter_map(|a| match a.ip() {
+        IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_link_local() => Some(ip),
+        _ => None,
+    });
+    ips.collect()
+}
+
 pub fn root() -> PathBuf {
     let here = std::env::current_dir().unwrap_or_default();
     let exe = std::env::current_exe().unwrap_or_default();
@@ -160,7 +203,21 @@ mod tests {
         let c = Config::sample();
         assert!(c.server.bind.is_loopback());
         assert_eq!(c.hosts()[1], "10-0-2-2.dblgnds.channel.or.jp");
+        assert!(c.friends.join.is_none() && c.friends.address.is_none());
         let speed = &c.emulator.speed;
         assert!(speed.choices.contains(&speed.start));
+    }
+
+    #[test]
+    fn a_friend_address_is_checked_and_old_configs_still_load() {
+        let joined = DEFAULT.replace("join = \"\"", "join = \"100.64.0.7\"");
+        let c: Config = toml::from_str(&joined).unwrap();
+        assert_eq!(c.friends.join, Some(Ipv4Addr::new(100, 64, 0, 7)));
+        let wrong = DEFAULT.replace("join = \"\"", "join = \"my friend\"");
+        assert!(toml::from_str::<Config>(&wrong).is_err());
+        let (before, rest) = DEFAULT.split_once("[friends]").unwrap();
+        let (_, after) = rest.split_once("[paths]").unwrap();
+        let old: Config = toml::from_str(&format!("{before}[paths]{after}")).unwrap();
+        assert_eq!(old.friends.relay_ports, Friends::default().relay_ports);
     }
 }
