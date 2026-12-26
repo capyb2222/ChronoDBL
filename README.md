@@ -61,7 +61,7 @@ Both players need this server on their own computer, and the same version of the
 
 In the game, open PvP, then Friend Battle. One player creates a lobby, the other enters its code. The code has 16 digits, even though the game asks for 19 characters. To use Invite instead, add each other as friends first.
 
-**Adding friends:** everyone with an account on the host can be found by friend ID on the Friend screen, in the menu of the game. The other player accepts the request on the same screen. An ID has 8 digits. A game that was set up before this version still shows its old 9-digit one, so type `player` in the server window of the host to see everyone's real ID.
+**Adding friends:** everyone with an account on the host can be found by friend ID on the Friend screen, in the menu of the game. The other player accepts the request on the same screen. An ID has 8 digits. The game asks the host for it every time it starts, so restart the game if it shows an old one. Typing `player` in the server window of the host also shows everyone's ID.
 
 On the same network that is all. Over the internet, the easy way is a private network such as [Tailscale](https://tailscale.com), using the address it gives the host. The other way is to forward TCP 34210-34211 and UDP 34210-34231 to the host and put the public address in `address` under `[friends]`.
 

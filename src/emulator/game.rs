@@ -1,7 +1,7 @@
 use crate::config::{Config, Patch};
 use crate::emulator::adb::Adb;
 use crate::hex;
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Side {
@@ -11,7 +11,7 @@ enum Side {
 
 pub struct Install<'a> {
     folder: String,
-    patch: Option<&'a Patch>,
+    patches: Vec<&'a Patch>,
 }
 
 pub struct Game {
@@ -69,7 +69,7 @@ impl Game {
         };
         Ok(Some(Install {
             folder: folder.into(),
-            patch: self.patches.iter().find(has),
+            patches: self.patches.iter().filter(has).collect(),
         }))
     }
 
@@ -81,8 +81,9 @@ impl Game {
     }
 
     pub async fn patch(&self, adb: &Adb, install: &Install<'_>) -> Result<bool> {
-        let now = install.read(adb).await?;
-        if now == Some(Side::Patched) {
+        let now = install.sides(adb).await?;
+        let known = !now.is_empty() && !now.contains(&None);
+        if known && !now.contains(&Some(Side::Original)) {
             return Ok(false);
         }
         let version = self.version(adb).await?;
@@ -92,7 +93,7 @@ impl Game {
                 self.version
             );
         }
-        if now.is_none() {
+        if !known {
             bail!("this copy of the game is not a known one, install it from the Play Store");
         }
         self.write(adb, install, Side::Patched).await?;
@@ -100,41 +101,51 @@ impl Game {
     }
 
     pub async fn restore(&self, adb: &Adb, install: &Install<'_>) -> Result<()> {
-        if install.read(adb).await? == Some(Side::Patched) {
+        if install.sides(adb).await?.contains(&Some(Side::Patched)) {
             self.write(adb, install, Side::Original).await?;
         }
         Ok(())
     }
 
     async fn write(&self, adb: &Adb, install: &Install<'_>, want: Side) -> Result<()> {
-        let patch = install.patch.context("no patch for this install")?;
         adb.become_root().await?;
         self.stop(adb).await?;
-        let bytes = match want {
-            Side::Original => &patch.original,
-            Side::Patched => &patch.patched,
-        };
-        let script = format!(
-            "printf '{}' | dd of='{}/{}' bs=1 seek={} conv=notrunc 2>/dev/null",
-            hex::escape(bytes),
-            install.folder,
-            patch.library,
-            patch.offset
-        );
-        adb.shell(&script).await?;
-        if install.read(adb).await? != Some(want) {
-            bail!("the game files could not be changed");
+        for patch in &install.patches {
+            let now = install.read(adb, patch).await?;
+            if now.is_none() || now == Some(want) {
+                continue;
+            }
+            let bytes = match want {
+                Side::Original => &patch.original,
+                Side::Patched => &patch.patched,
+            };
+            let script = format!(
+                "printf '{}' | dd of='{}/{}' bs=1 seek={} conv=notrunc 2>/dev/null",
+                hex::escape(bytes),
+                install.folder,
+                patch.library,
+                patch.offset
+            );
+            adb.shell(&script).await?;
+            if install.read(adb, patch).await? != Some(want) {
+                bail!("the game files could not be changed");
+            }
+            tracing::info!("{} at {:#x} is now {want:?}", patch.library, patch.offset);
         }
-        tracing::info!("{} is now {want:?}", patch.library);
         Ok(())
     }
 }
 
 impl Install<'_> {
-    async fn read(&self, adb: &Adb) -> Result<Option<Side>> {
-        let Some(patch) = self.patch else {
-            return Ok(None);
-        };
+    async fn sides(&self, adb: &Adb) -> Result<Vec<Option<Side>>> {
+        let mut sides = Vec::new();
+        for patch in &self.patches {
+            sides.push(self.read(adb, patch).await?);
+        }
+        Ok(sides)
+    }
+
+    async fn read(&self, adb: &Adb, patch: &Patch) -> Result<Option<Side>> {
         let script = format!(
             "dd if='{}/{}' bs=1 skip={} count={} 2>/dev/null | xxd -p",
             self.folder,
@@ -149,6 +160,7 @@ impl Install<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::{BTreeMap, BTreeSet};
 
     #[test]
     fn only_known_bytes_are_accepted() {
@@ -167,5 +179,21 @@ mod tests {
             assert_eq!(side(patch, "00"), None);
             assert_eq!(side(patch, ""), None);
         }
+    }
+
+    #[test]
+    fn every_build_of_the_game_gets_the_same_number_of_patches() {
+        let config = Config::sample();
+        let mut spots: BTreeMap<&str, BTreeSet<u64>> = BTreeMap::new();
+        for patch in &config.emulator.patches {
+            assert!(
+                spots
+                    .entry(&patch.library)
+                    .or_default()
+                    .insert(patch.offset)
+            );
+        }
+        assert_eq!(spots.len(), 2);
+        assert!(spots.values().all(|s| s.len() == 2));
     }
 }

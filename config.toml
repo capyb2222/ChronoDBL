@@ -44,10 +44,22 @@ original = "ff0303d1fe3300f9"
 patched = "20008052c0035fd6"
 
 [[emulator.patches]]
+library = "lib/arm64/libil2cpp.so"
+offset = 0x4a6c1c0
+original = "80030036"
+patched = "1f2003d5"
+
+[[emulator.patches]]
 library = "lib/x86_64/libil2cpp.so"
 offset = 0x5909d30
 original = "5541574156415541"
 patched = "b801000000c35541"
+
+[[emulator.patches]]
+library = "lib/x86_64/libil2cpp.so"
+offset = 0x48e24cf
+original = "7467"
+patched = "9090"
 
 [emulator.files]
 index = "6caec095858a52fd7ea3c70515dcff1d"
