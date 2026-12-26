@@ -33,7 +33,7 @@ Type these in the server window. Tab completes names, and the up arrow key repea
 | `equipment Outta the Way!` | get that equipment with maxed effects |
 | `equipment all` | get every equipment you are missing |
 | `max DBL102-04U` | level 5,000, 9,999 Z Power, Arts Boost 99 |
-| `zenkai DBL81-02S` | the same plus Zenkai VII |
+| `zenkai DBL81-02S` | 7,000 Zenkai Power for a character you own, nothing else |
 | `supporter babidi` | get that supporter at level 99, also takes `owned` or `all` |
 | `level 5000` | set the level of every character you own |
 | `bot fusion` | pick who you fight in Training, see [Training against bots](#training-against-bots) |
@@ -48,7 +48,7 @@ Type these in the server window. Tab completes names, and the up arrow key repea
 The game only reads your account when it starts, so type `restart` after a change to see it.
 Amounts can be written as `50000`, `50,000`, `50k` or `5m`.
 
-`max` and `zenkai` take a card number, a name that fits one character, `owned` or `all`. A character you do not own yet is added. An awakened equipment has the same name as the normal one, so `equipment` gives both, with one copy for each ability it can have.
+`max` takes a card number, a name that fits one character, `owned` or `all`. A character you do not own yet is added. `zenkai` works the same way but only on characters you own, and the game turns Zenkai on from 7 stars. An awakened equipment has the same name as the normal one, so `equipment` gives both, with one copy for each ability it can have.
 
 Commands apply to the player who is in the game, or to the last one who played. They can also be piped in: `echo "cc add 500" | cargo run --release`.
 

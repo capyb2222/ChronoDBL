@@ -137,7 +137,7 @@ mod tests {
     #[test]
     fn the_copy_has_the_same_party_equipment_and_supporters() {
         let mut p = Player::sample();
-        growth::max_unit(&mut p, &MASTER, GOKU, true);
+        growth::max_unit(&mut p, &MASTER, GOKU);
         supports::max(&mut p, &MASTER, BABIDI);
         let gear = Equip {
             id: 100,

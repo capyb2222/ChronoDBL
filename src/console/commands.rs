@@ -17,6 +17,8 @@ const MOST_MONEY: i64 = i32::MAX as i64;
 const MOST_TICKETS: i64 = 9999;
 const MOST_SPEED: u32 = 100;
 const SHOWN: usize = 20;
+const ZENKAI_STARS: u8 = 7;
+const NEEDS_STARS: &str = "The game turns Zenkai on at 7 stars, which takes Z Power.";
 const RELOAD: &str = "Type restart to reload the game and see it.";
 const REMOTE_RELOAD: &str = "They see it after restarting their game.";
 const ANYWHERE: [&str; 5] = ["speed", "restart", "disconnect", "help", "stop"];
@@ -81,14 +83,14 @@ pub const COMMANDS: &[Command] = &[
         args: "<card or name>|owned|all",
         about: "level 5,000, 9,999 Z Power, Arts Boost 99",
         aliases: &[],
-        run: |app, args| max(app, args, false),
+        run: max,
     },
     Command {
         name: "zenkai",
-        args: "<card or name>|owned|all",
-        about: "the same as max, plus Zenkai VII",
+        args: "<card or name>|owned",
+        about: "7,000 Zenkai Power for characters you own, nothing else",
         aliases: &[],
-        run: |app, args| max(app, args, true),
+        run: zenkai,
     },
     Command {
         name: "supporter",
@@ -568,19 +570,16 @@ fn pick<'a>(master: &'a Master, who: &str) -> Result<&'a Character, String> {
     }
 }
 
-fn max(app: &App, who: &str, zenkai: bool) -> Outcome {
+fn max(app: &App, who: &str) -> Outcome {
     let master = &*data(app)?;
     let word = who.to_lowercase();
     if who.is_empty() {
-        return Err(usage(if zenkai { "zenkai" } else { "max" }));
+        return Err(usage("max"));
     }
     if word != "owned" && word != "all" {
         let c = pick(master, who)?;
-        if zenkai && !master.zenkai(c.id) {
-            return Err(format!("{} {} has no Zenkai Awakening.", c.card, c.name));
-        }
         return edit(app, |p| {
-            growth::max_unit(p, master, c.id, zenkai);
+            growth::max_unit(p, master, c.id);
             Ok(format!(
                 "{} {}: {}",
                 c.card,
@@ -596,13 +595,62 @@ fn max(app: &App, who: &str, zenkai: bool) -> Outcome {
         };
         let done = ids
             .iter()
-            .filter(|id| growth::max_unit(p, master, **id, zenkai))
+            .filter(|id| growth::max_unit(p, master, **id))
             .count();
         Ok(format!(
             "{} {}",
             paint(GOOD, "Maxed"),
             plural(done, "character")
         ))
+    })
+}
+
+fn asleep(p: &Player, master: &Master, id: i32) -> bool {
+    master.stars(id, p.count(cat::SHARD, id)) < ZENKAI_STARS
+}
+
+fn zenkai(app: &App, who: &str) -> Outcome {
+    let master = &*data(app)?;
+    if who.is_empty() {
+        return Err(usage("zenkai"));
+    }
+    if !matches!(who.to_lowercase().as_str(), "owned" | "all") {
+        let c = pick(master, who)?;
+        if !master.zenkai(c.id) {
+            return Err(format!("{} {} has no Zenkai Awakening.", c.card, c.name));
+        }
+        return edit(app, |p| {
+            if !growth::max_zenkai(p, master, c.id) {
+                return Err(format!("You do not own {} {}.", c.card, c.name));
+            }
+            let text = state(master, Some(p), c);
+            let text = format!("{} {}: {text}", c.card, paint(NAME, &c.name));
+            Ok(match asleep(p, master, c.id) {
+                true => format!("{text}\n{}", paint(FAINT, NEEDS_STARS)),
+                false => text,
+            })
+        });
+    }
+    edit(app, |p| {
+        let mut ids: Vec<i32> = p.units.keys().copied().collect();
+        ids.retain(|id| growth::max_zenkai(p, master, *id));
+        if ids.is_empty() {
+            return Err("None of your characters has a Zenkai Awakening.".into());
+        }
+        let done = plural(ids.len(), "character");
+        let text = format!("{} for {done}", paint(GOOD, "Zenkai Power is full"));
+        Ok(
+            match ids.iter().filter(|id| asleep(p, master, **id)).count() {
+                0 => text,
+                n => format!(
+                    "{text}\n{}",
+                    paint(
+                        FAINT,
+                        format!("{NEEDS_STARS} {n} of them are not there yet.")
+                    )
+                ),
+            },
+        )
     })
 }
 
@@ -907,6 +955,15 @@ mod tests {
             "{text}"
         );
         assert_eq!(g.count(cat::SHARD, 756), MAX_SHARD);
+        let master = g.app.master();
+        let able = master.playable().find(|c| master.zenkai(c.id)).unwrap();
+        let zenkai = format!("zenkai {}", able.card);
+        assert!(g.say(&zenkai).unwrap_err().contains("do not own"));
+        assert!(g.say("zenkai owned").is_err());
+        g.say(&format!("max {}", able.card)).unwrap();
+        assert_eq!(g.count(cat::ZENKAI_SHARD, able.id), 0);
+        assert!(!g.say(&zenkai).unwrap().contains(NEEDS_STARS));
+        assert_eq!(g.count(cat::ZENKAI_SHARD, able.id), MAX_ZENKAI);
         assert!(g.say("find ssj4 goku").unwrap().contains("DBL102-04U"));
     }
 

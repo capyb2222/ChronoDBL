@@ -98,7 +98,7 @@ pub fn set_level(p: &mut Player, master: &Master, level: usize) {
     p.bump(cat::CREATE_UNIT);
 }
 
-pub fn max_unit(p: &mut Player, master: &Master, id: i32, zenkai: bool) -> bool {
+pub fn max_unit(p: &mut Player, master: &Master, id: i32) -> bool {
     let curve = master
         .characters
         .get(&id)
@@ -125,13 +125,15 @@ pub fn max_unit(p: &mut Player, master: &Master, id: i32, zenkai: bool) -> bool 
     }
     p.bump(cat::CREATE_UNIT);
     p.add_item(cat::SHARD, id, (MAX_SHARD - p.count(cat::SHARD, id)).max(0));
-    if zenkai && master.zenkai(id) {
-        p.add_item(
-            cat::ZENKAI_SHARD,
-            id,
-            (MAX_ZENKAI - p.count(cat::ZENKAI_SHARD, id)).max(0),
-        );
+    true
+}
+
+pub fn max_zenkai(p: &mut Player, master: &Master, id: i32) -> bool {
+    if !master.zenkai(id) || !p.units.contains_key(&id) {
+        return false;
     }
+    let missing = MAX_ZENKAI - p.count(cat::ZENKAI_SHARD, id);
+    p.add_item(cat::ZENKAI_SHARD, id, missing.max(0));
     true
 }
 
@@ -277,29 +279,41 @@ mod tests {
             .map(|(k, u)| (*k, u.level))
             .filter(|k| k.0 != 482)
             .collect();
-        assert!(max_unit(&mut p, &MASTER, 482, false));
+        assert!(max_unit(&mut p, &MASTER, 482));
         assert_eq!((p.units[&482].level, p.units[&482].arts), (5000, [99; 3]));
         assert_eq!(
             (p.count(cat::SHARD, 482), p.count(cat::ZENKAI_SHARD, 482)),
             (9999, 0)
         );
         assert!(others.iter().all(|(k, l)| p.units[k].level == *l));
-        let zenkai = MASTER
-            .characters
-            .keys()
-            .copied()
-            .find(|i| MASTER.zenkai(*i))
-            .unwrap();
-        assert!(max_unit(&mut p, &MASTER, zenkai, true));
-        assert_eq!(p.count(cat::ZENKAI_SHARD, zenkai), 7000);
-        assert!(!max_unit(&mut p, &MASTER, -5, true));
+        assert!(!max_unit(&mut p, &MASTER, -5));
+    }
+
+    #[test]
+    fn zenkai_gives_nothing_else_and_only_to_owned_units() {
+        let mut p = Player::sample();
+        let mut able = MASTER
+            .playable()
+            .map(|c| c.id)
+            .filter(|i| MASTER.zenkai(*i));
+        let (id, other) = (able.next().unwrap(), able.next().unwrap());
+        p.add_unit(id);
+        p.add_item(cat::SHARD, id, 100);
+        assert!(max_zenkai(&mut p, &MASTER, id));
+        assert!(max_zenkai(&mut p, &MASTER, id));
+        assert_eq!(p.count(cat::ZENKAI_SHARD, id), MAX_ZENKAI);
+        assert_eq!(p.count(cat::SHARD, id), 100);
+        assert_eq!((p.units[&id].level, p.units[&id].arts), (1, [1; 3]));
+        assert!(!max_zenkai(&mut p, &MASTER, other));
+        assert!(!p.units.contains_key(&other));
+        assert!(!max_zenkai(&mut p, &MASTER, 9000));
     }
 
     #[test]
     fn every_playable_unit_can_be_maxed() {
         let mut p = player();
         for c in MASTER.find("") {
-            assert!(max_unit(&mut p, &MASTER, c.id, true), "{}", c.asset);
+            assert!(max_unit(&mut p, &MASTER, c.id), "{}", c.asset);
             assert_eq!(p.units[&c.id].arts, [99; 3], "{}", c.asset);
         }
         assert!(p.units.len() > 600);
