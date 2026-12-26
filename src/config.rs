@@ -1,0 +1,166 @@
+use crate::hex;
+use anyhow::{Context, Result};
+use serde::de::Error;
+use serde::{Deserialize, Deserializer};
+use std::collections::BTreeMap;
+use std::net::{IpAddr, Ipv4Addr};
+use std::path::{Path, PathBuf};
+
+pub const FILE: &str = "config.toml";
+pub const DEFAULT: &str = include_str!("../config.toml");
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub server: Server,
+    pub paths: Paths,
+    pub client: Client,
+    pub new_player: NewPlayer,
+    pub emulator: Emulator,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Server {
+    pub bind: IpAddr,
+    pub login_port: u16,
+    pub game_port: u16,
+    pub public_address: Ipv4Addr,
+    pub single_player: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Paths {
+    pub master: PathBuf,
+    pub players: PathBuf,
+    pub log: PathBuf,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Client {
+    pub version: String,
+    pub domain: String,
+    pub login_host: String,
+    pub region: String,
+    pub language: String,
+    pub master_version: i32,
+    pub asset_version: i32,
+    pub rom_version: i32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewPlayer {
+    pub name: String,
+    pub character: i32,
+    pub chrono_crystals: i64,
+    pub zeny: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Emulator {
+    pub enabled: bool,
+    pub adb: Vec<PathBuf>,
+    pub serial: String,
+    pub package: String,
+    pub patches: Vec<Patch>,
+    pub files: Files,
+    pub speed: Speed,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Files {
+    pub index: String,
+    pub names: String,
+    pub metadata: String,
+    pub key: u64,
+    pub iv: u64,
+    pub groups: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Speed {
+    pub key: String,
+    pub window: String,
+    pub start: u32,
+    pub choices: Vec<u32>,
+    pub clocks: Vec<Clock>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Clock {
+    pub library: String,
+    pub manager: u64,
+    pub scale: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Patch {
+    pub library: String,
+    pub offset: u64,
+    #[serde(deserialize_with = "bytes")]
+    pub original: Vec<u8>,
+    #[serde(deserialize_with = "bytes")]
+    pub patched: Vec<u8>,
+}
+
+fn bytes<'de, D: Deserializer<'de>>(input: D) -> Result<Vec<u8>, D::Error> {
+    let text = String::deserialize(input)?;
+    hex::decode(&text).ok_or_else(|| D::Error::custom(format!("{text} is not a list of hex bytes")))
+}
+
+impl Config {
+    pub fn load(path: &Path) -> Result<Self> {
+        if !path.exists() {
+            std::fs::write(path, DEFAULT)
+                .with_context(|| format!("creating {}", path.display()))?;
+        }
+        let text =
+            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        toml::from_str(&text).with_context(|| format!("{} has a mistake", path.display()))
+    }
+
+    #[cfg(test)]
+    pub fn sample() -> Self {
+        let mut config: Self = toml::from_str(DEFAULT).unwrap();
+        config.paths.master = root().join(config.paths.master);
+        config
+    }
+
+    pub fn hosts(&self) -> Vec<String> {
+        let ip = self.server.public_address.to_string().replace('.', "-");
+        [&self.client.login_host, &ip]
+            .map(|h| format!("{h}.{}", self.client.domain))
+            .into()
+    }
+}
+
+pub fn root() -> PathBuf {
+    let here = std::env::current_dir().unwrap_or_default();
+    let exe = std::env::current_exe().unwrap_or_default();
+    here.ancestors()
+        .chain(exe.ancestors())
+        .find(|d| d.join(FILE).exists())
+        .map_or(here.clone(), Path::to_path_buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shipped_config_is_valid_and_names_both_hosts() {
+        let c = Config::sample();
+        assert!(c.server.bind.is_loopback());
+        assert_eq!(c.hosts()[1], "10-0-2-2.dblgnds.channel.or.jp");
+        let speed = &c.emulator.speed;
+        assert!(speed.choices.contains(&speed.start));
+    }
+}
