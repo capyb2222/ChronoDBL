@@ -22,6 +22,7 @@ const STARTER_ITEMS: [(i16, i32, i64); 7] = [
 ];
 pub const MAX_SHARD: i64 = 9999;
 pub const MAX_ZENKAI: i64 = 7000;
+const ALWAYS_BOTS: &str = "-1000000000";
 
 fn no_theme() -> i32 {
     -1
@@ -37,6 +38,7 @@ pub fn default_kv(key: &str) -> Option<String> {
         "tutorial_end_flag" | "tutorial_end_flag1" | "introduction_end_flag" => "1".repeat(100),
         "game_mode_convert_version" => "3".into(),
         "capy_status" => "0".into(),
+        "traning_match_count" => ALWAYS_BOTS.into(),
         _ => return None,
     })
 }
@@ -117,6 +119,8 @@ pub struct Player {
     pub touched: BTreeSet<i16>,
     #[serde(skip)]
     pub stale: BTreeSet<i16>,
+    #[serde(skip)]
+    pub battle_party: Option<i32>,
 }
 
 pub fn big_endian(n: i64) -> Vec<u8> {

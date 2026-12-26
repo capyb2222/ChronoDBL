@@ -36,6 +36,7 @@ Type these in the server window. Tab completes names, and the up arrow key repea
 | `zenkai DBL81-02S` | the same plus Zenkai VII |
 | `supporter babidi` | get that supporter at level 99, also takes `owned` or `all` |
 | `level 5000` | set the level of every character you own |
+| `bot fusion` | pick who you fight in Training, see [Training against bots](#training-against-bots) |
 | `me` | show what you have |
 | `player` | show who has an account here, `player <name>` picks who the commands apply to |
 | `delete` | delete your account and restart the game with a new one, asks first |
@@ -50,6 +51,16 @@ Amounts can be written as `50000`, `50,000`, `50k` or `5m`.
 `max` and `zenkai` take a card number, a name that fits one character, `owned` or `all`. A character you do not own yet is added. An awakened equipment has the same name as the normal one, so `equipment` gives both, with one copy for each ability it can have.
 
 Commands apply to the player who is in the game, or to the last one who played. They can also be piped in: `echo "cc add 500" | cargo run --release`.
+
+## Training against bots
+
+In the game, open PvP, then Training, and pick a party. The opponent is a bot that the game plays by itself. Nothing is won or lost.
+
+By default it has a copy of the party you picked, with the same characters, equipment and supporters. Type `bot` in the server window to see the other teams, `bot fusion` to pick one, `bot random` for a new one each match and `bot mine` to go back. It counts from the next match, without a restart.
+
+The teams are lists of card numbers under `[bots]` in `config.toml`, so you can change them or add your own. `opponent` is the one the server starts with. The game shows the first 10 letters of a team name.
+
+The game brings everyone in Training to the same level and stars. It also rolls the effects of the bot's equipment itself, so those can differ from yours. The other teams have no equipment.
 
 ## Friend battle
 

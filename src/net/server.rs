@@ -5,7 +5,7 @@ use crate::data::player::Player;
 use crate::hex;
 use crate::net::handlers::{self, Cache, Ctx, Reply};
 use crate::net::lobby::{Line, Push, Seat};
-use crate::net::{friends, online};
+use crate::net::{bots, friends, online};
 use crate::proto::{Kind, Message, by_cmd, decode_request, encode_response};
 use crate::rules::REFUSED;
 use anyhow::{Context, Result, bail};
@@ -168,6 +168,9 @@ fn game(
             let mut reply = st.lobby.handle(player.uid, name, req);
             if reply.is_none() {
                 reply = friends::handle(&mut st, &master, &mut player, name, req)?;
+            }
+            if reply.is_none() {
+                reply = bots::handle(&st, &app.config.bots, &master, &mut player, name, req);
             }
             reply.or_else(|| online::people(&st, &player, name, req))
         }

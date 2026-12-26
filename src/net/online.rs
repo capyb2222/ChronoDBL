@@ -11,12 +11,12 @@ use anyhow::Result;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 
-const FIRST_RANK: i32 = 1;
+pub const FIRST_RANK: i32 = 1;
 const FIRST_LEAGUE: i32 = 1;
 const FIRST_TITLE: i32 = 0;
 const NO_GROUP: i64 = -1;
 const NO_PENALTY: i64 = -1;
-const NO_REPLAY: i64 = -1;
+pub const NO_REPLAY: i64 = -1;
 const LONGEST_NAME: usize = 20;
 
 pub fn card(state: &State, master: &Master, p: &Player) -> Value {
@@ -110,12 +110,16 @@ pub fn record() -> Reply {
     Reply::Ok(json!({"rank": FIRST_RANK, "bestRank": FIRST_RANK}))
 }
 
+pub fn session() -> Value {
+    json!({"sessionKey": hex::encode(&rand::random::<[u8; 16]>())})
+}
+
+pub fn battle_id(req: &Value) -> String {
+    format!("{:016x}", req["battleSeed"].as_i64().unwrap_or(0))
+}
+
 pub fn start(req: &Value) -> Reply {
-    let seed = req["battleSeed"].as_i64().unwrap_or(0);
-    Reply::Ok(json!({
-        "sessionInfo": {"sessionKey": hex::encode(&rand::random::<[u8; 16]>())},
-        "sharedBattleId": format!("{seed:016x}"),
-    }))
+    Reply::Ok(json!({"sessionInfo": session(), "sharedBattleId": battle_id(req)}))
 }
 
 pub fn result() -> Reply {

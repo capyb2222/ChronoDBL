@@ -15,7 +15,8 @@
       were not tried in the game
 - [ ] Friend battle was only tried in the game against a simulated friend, a full match between two
       real players is still to do
-- [ ] A way to open Training in the game. The server handles the call, but the client only opens
+- [ ] Training against bots (PvP) has server code but was not tried in the game
+- [ ] A way to open character training in the game. The server handles the call, but the client only opens
       the screen from story and battle pages
 - [ ] Missions, ranking, premium pass and dispatch answer with empty defaults
 - [ ] The CDN data versions are fixed in `config.toml` and go stale when the game updates

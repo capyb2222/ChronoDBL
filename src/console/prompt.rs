@@ -1,4 +1,5 @@
 use crate::app::App;
+use crate::config::{MINE, RANDOM};
 use crate::console::commands::COMMANDS;
 use crate::console::style::{FAINT, TITLE, paint};
 use crate::data::text::fold;
@@ -29,6 +30,10 @@ impl Completer for Prompt {
         let names: BTreeSet<&str> = match word {
             "equipment" | "equip" => master.usable_gear().map(|g| g.name.as_str()).collect(),
             "max" | "zenkai" => master.playable().map(|c| c.name.as_str()).collect(),
+            "bot" => {
+                let teams = self.0.config.bots.teams.iter().map(|t| t.name.as_str());
+                teams.chain([MINE, RANDOM]).collect()
+            }
             "cc" | "zeny" | "tickets" => ["add ", "minus ", "set "].into(),
             _ => return Ok((start, Vec::new())),
         };

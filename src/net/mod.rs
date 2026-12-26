@@ -1,5 +1,6 @@
 mod account;
 mod banners;
+mod bots;
 mod friends;
 pub mod handlers;
 pub mod lobby;

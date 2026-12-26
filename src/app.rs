@@ -40,6 +40,7 @@ pub struct State {
     pub tokens: HashMap<String, String>,
     pub store: Store,
     pub lobby: Lobby,
+    pub opponent: String,
     current: Option<String>,
 }
 
@@ -137,6 +138,7 @@ impl App {
         }
         let store = Store::new(&config.paths.players)?;
         let players = store.load_all()?;
+        let opponent = config.bots.opponent.clone();
         Ok(Self {
             emulator,
             relay: Arc::new(Relay::new(&config)),
@@ -149,6 +151,7 @@ impl App {
                 tokens: HashMap::new(),
                 store,
                 lobby: Lobby::default(),
+                opponent,
             }),
         })
     }

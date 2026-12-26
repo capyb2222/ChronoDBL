@@ -1,4 +1,5 @@
 use crate::app::{App, State};
+use crate::config::{MINE, RANDOM};
 use crate::console::style::{
     BAD, Cell, FAINT, GOOD, NAME, TITLE, number, paint, plural, rank, table,
 };
@@ -116,6 +117,13 @@ pub const COMMANDS: &[Command] = &[
         about: "list the players, or pick the one your commands change",
         aliases: &["players"],
         run: player,
+    },
+    Command {
+        name: "bot",
+        args: "mine|random|<team>",
+        about: "pick who you fight in PvP, Training",
+        aliases: &["bots"],
+        run: bot,
     },
     Command {
         name: "delete",
@@ -698,6 +706,51 @@ fn player(app: &App, who: &str) -> Outcome {
     )))
 }
 
+fn bot(app: &App, who: &str) -> Outcome {
+    let bots = &app.config.bots;
+    if who.is_empty() {
+        let master = data(app)?;
+        let chosen = app.lock().opponent.clone();
+        let entry = |name: &str, about: String| {
+            let mark = if name == chosen { "chosen" } else { "" };
+            format!(
+                "{} {}\n  {}",
+                paint(NAME, name),
+                paint(TITLE, mark),
+                paint(FAINT, about)
+            )
+        };
+        let mut lines = vec![entry(MINE, "a copy of the party you pick".into())];
+        if !bots.teams.is_empty() {
+            lines.push(entry(
+                RANDOM,
+                "one of these teams, a new one each time".into(),
+            ));
+        }
+        for team in &bots.teams {
+            let names = team.cards.iter().map(|card| match master.card(card) {
+                Some(c) => c.name.clone(),
+                None => format!("no card is called {card}"),
+            });
+            lines.push(entry(&team.name, names.collect::<Vec<_>>().join(", ")));
+        }
+        return Ok(Reply::Text(lines.join("\n")));
+    }
+    let Some(choice) = bots.choice(who) else {
+        return Err(format!(
+            "No bot team is called {who}. Type bot to see them all."
+        ));
+    };
+    let text = match choice.as_str() {
+        MINE => "a copy of your own party",
+        RANDOM => "a random popular team",
+        team => team,
+    };
+    let text = format!("Training is now against {}", paint(NAME, text));
+    app.lock().opponent = choice;
+    Ok(Reply::Text(text))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -781,6 +834,20 @@ mod tests {
             assert!(g.say(bad).is_err(), "{bad}");
         }
         assert_eq!(g.count(cat::STONE, 0), 7);
+    }
+
+    #[test]
+    fn a_bot_team_is_picked_by_name() {
+        let g = Game::new();
+        assert!(g.say("bot").unwrap().contains("mine chosen"));
+        let team = g.app.config.bots.teams[0].name.clone();
+        g.say(&format!("bot {}", team.to_uppercase())).unwrap();
+        assert_eq!(g.app.lock().opponent, team);
+        assert!(!g.say("bots").unwrap().contains("no card is called"));
+        assert!(g.say("bot nobody").is_err());
+        assert_eq!(g.app.lock().opponent, team);
+        g.say("bot Random").unwrap();
+        assert_eq!(g.app.lock().opponent, RANDOM);
     }
 
     #[test]

@@ -1,5 +1,6 @@
+use crate::data::text::fold;
 use crate::hex;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::de::Error;
 use serde::{Deserialize, Deserializer};
 use std::collections::BTreeMap;
@@ -8,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 pub const FILE: &str = "config.toml";
 pub const DEFAULT: &str = include_str!("../config.toml");
+pub const MINE: &str = "mine";
+pub const RANDOM: &str = "random";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -15,6 +18,8 @@ pub struct Config {
     pub server: Server,
     #[serde(default)]
     pub friends: Friends,
+    #[serde(default)]
+    pub bots: Bots,
     pub paths: Paths,
     pub client: Client,
     pub new_player: NewPlayer,
@@ -47,6 +52,44 @@ impl Default for Friends {
             join: None,
             address: None,
             relay_ports: [34212, 34231],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Bots {
+    pub opponent: String,
+    pub teams: Vec<Team>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Team {
+    pub name: String,
+    pub cards: Vec<String>,
+}
+
+impl Default for Bots {
+    fn default() -> Self {
+        Self {
+            opponent: MINE.into(),
+            teams: Vec::new(),
+        }
+    }
+}
+
+impl Bots {
+    pub fn team(&self, name: &str) -> Option<&Team> {
+        self.teams.iter().find(|t| fold(&t.name) == fold(name))
+    }
+
+    pub fn choice(&self, name: &str) -> Option<String> {
+        let word = fold(name);
+        match word.as_str() {
+            MINE => Some(word),
+            RANDOM if !self.teams.is_empty() => Some(word),
+            _ => self.team(name).map(|t| t.name.clone()),
         }
     }
 }
@@ -157,7 +200,18 @@ impl Config {
         }
         let text =
             std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-        toml::from_str(&text).with_context(|| format!("{} has a mistake", path.display()))
+        let mut config: Self =
+            toml::from_str(&text).with_context(|| format!("{} has a mistake", path.display()))?;
+        let bots = &mut config.bots;
+        let Some(opponent) = bots.choice(&bots.opponent) else {
+            bail!(
+                "{} has a mistake: there is no bot team called {}",
+                path.display(),
+                bots.opponent
+            );
+        };
+        bots.opponent = opponent;
+        Ok(config)
     }
 
     #[cfg(test)]
@@ -206,6 +260,21 @@ mod tests {
         assert!(c.friends.join.is_none() && c.friends.address.is_none());
         let speed = &c.emulator.speed;
         assert!(speed.choices.contains(&speed.start));
+        assert_eq!(c.bots.choice(&c.bots.opponent), Some(MINE.into()));
+    }
+
+    #[test]
+    fn a_bot_team_is_found_by_name_and_old_configs_copy_the_player() {
+        let bots = Config::sample().bots;
+        let team = &bots.teams[0].name;
+        assert_eq!(bots.choice(&team.to_uppercase()), Some(team.clone()));
+        assert_eq!(bots.choice("Random"), Some(RANDOM.into()));
+        assert_eq!(bots.choice("nobody"), None);
+        let (before, rest) = DEFAULT.split_once("[bots]").unwrap();
+        let (_, after) = rest.split_once("[paths]").unwrap();
+        let old: Config = toml::from_str(&format!("{before}[paths]{after}")).unwrap();
+        assert_eq!(old.bots.choice(&old.bots.opponent), Some(MINE.into()));
+        assert_eq!(old.bots.choice(RANDOM), None);
     }
 
     #[test]

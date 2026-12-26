@@ -9,7 +9,7 @@ use time::macros::format_description;
 use time::{OffsetDateTime, PrimitiveDateTime};
 
 pub const VERSION: &str = "version.txt";
-pub const TABLES: [&str; 22] = [
+pub const TABLES: [&str; 23] = [
     "arts_boost_cost_table",
     "character_property_master",
     "character_spec_master",
@@ -30,6 +30,7 @@ pub const TABLES: [&str; 22] = [
     "common_setting",
     "pvp3win_season",
     "rating_battle_season",
+    "shard_master",
     "support_base_master",
     "support_shard_master",
 ];
@@ -207,6 +208,18 @@ struct ShardRow {
     id: i32,
     #[serde(rename = "exchange_medal_")]
     rate: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct StarRow {
+    #[serde(rename = "rarity_")]
+    rarity: i16,
+    #[serde(rename = "chara_rank_")]
+    rank: u8,
+    #[serde(rename = "shard_num_")]
+    power: i64,
+    #[serde(rename = "awaken_shard_num_")]
+    zenkai: i64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -417,6 +430,7 @@ pub struct Master {
     pub support_excess: (i32, i64),
     pub ranked: Seasons,
     pub three_wins: Seasons,
+    stars: Vec<StarRow>,
 }
 
 fn rows<T: DeserializeOwned>(dir: &Path, name: &str) -> Result<Vec<T>> {
@@ -523,6 +537,7 @@ impl Master {
         }
         m.ranked = Seasons(rows(dir, "rating_battle_season")?);
         m.three_wins = Seasons(rows(dir, "pvp3win_season")?);
+        m.stars = rows(dir, "shard_master")?;
         for t in rows::<AbilityTable>(dir, "equipment_ability_table")? {
             m.abilities.insert(t.id, t.rows);
         }
@@ -597,6 +612,24 @@ impl Master {
             return exact;
         }
         self.playable().filter(|c| c.matches(query)).collect()
+    }
+
+    pub fn card(&self, number: &str) -> Option<&Character> {
+        self.playable()
+            .find(|c| c.card.eq_ignore_ascii_case(number))
+    }
+
+    pub fn stars(&self, id: i32, power: i64) -> u8 {
+        let rarity = self.characters.get(&id).map(|c| c.rarity);
+        let rows = self.stars.iter().filter(|s| Some(s.rarity) == rarity);
+        let reached = rows.filter(|s| s.power <= power);
+        reached.map(|s| s.rank).max().unwrap_or(0)
+    }
+
+    pub fn awakening(&self, zenkai: i64) -> u8 {
+        let rows = self.stars.iter().filter(|s| s.zenkai > 0);
+        let reached = rows.filter(|s| s.zenkai <= zenkai);
+        reached.map(|s| s.rank).max().unwrap_or(0)
     }
 
     pub fn usable_gear(&self) -> impl Iterator<Item = &Gear> {

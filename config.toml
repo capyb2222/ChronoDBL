@@ -10,6 +10,37 @@ join = ""
 address = ""
 relay_ports = [34212, 34231]
 
+[bots]
+opponent = "mine"
+
+[[bots.teams]]
+name = "Fusion"
+cards = ["DBL92-01L", "DBL88-01U", "DBL89-01S", "DBL95-01U", "DBL61-01U", "DBL77-03S"]
+
+[[bots.teams]]
+name = "Son Family"
+cards = ["DBL78-05U", "DBL102-01L", "DBL98-01L", "DBL90-03U", "DBL83-01S", "DBL89-01S"]
+
+[[bots.teams]]
+name = "Buu Saga"
+cards = ["DBL92-01L", "DBL91-03U", "DBL78-02S", "DBL97-01U", "DBL76-04U", "DBL76-02S"]
+
+[[bots.teams]]
+name = "Hybrid"
+cards = ["DBL78-05U", "DBL79-01S", "DBL80-02S", "DBL90-02S", "DBL96-02L", "DBL101-02U"]
+
+[[bots.teams]]
+name = "Future"
+cards = ["DBL88-01U", "DBL81-01U", "DBL79-01S", "DBL79-04S", "DBL77-05S", "DBL61-01U"]
+
+[[bots.teams]]
+name = "God Ki"
+cards = ["DBL88-01U", "DBL83-02S", "DBL83-01S", "DBL98-01L", "DBL95-01U", "DBL61-01U"]
+
+[[bots.teams]]
+name = "Evil"
+cards = ["DBL98-03U", "DBL97-02L", "DBL69-03U", "DBL86-02S", "DBL95-02L", "DBL85-03U"]
+
 [paths]
 master = "data/master"
 players = "data/players"
